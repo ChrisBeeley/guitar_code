@@ -64,8 +64,8 @@ def get_triad_frets(string_list, root_pc, inversion, intervals=TRIAD_INTERVALS, 
     return None
 
 
-def get_sorted_shapes(string_list, root_pc):
-    """Return all 3 inversions sorted from lowest fret position to highest."""
+def get_sorted_shapes_with_octave(string_list, root_pc):
+    """Return 4 ascending shapes: the 3 inversions lowest-to-highest plus the octave of the first."""
     shapes = []
     for inv in range(3):
         frets = get_triad_frets(string_list, root_pc, inv)
@@ -73,6 +73,12 @@ def get_sorted_shapes(string_list, root_pc):
 
     # Sort by lowest fret in the shape, breaking ties by average fret height
     shapes.sort(key=lambda item: (min(item[1]), sum(item[1])))
+
+    # Append the octave (+12 frets) of the lowest shape to complete the neck climb
+    first_label, first_frets = shapes[0]
+    octave_frets = tuple(f + 12 for f in first_frets)
+    shapes.append((f"{first_label} (8va)", octave_frets))
+
     return shapes
 
 
@@ -116,8 +122,8 @@ def add_direction_text(measure, text, rehearsal=False):
         ET.SubElement(dir_type, "words").text = text
 
 
-def export_musicxml(filename="circle_of_fourths_triads_ascending.musicxml"):
-    """Build and write a MusicXML score ordered from lowest fret to highest per string set."""
+def export_musicxml(filename="circle_of_fourths_triads_192.musicxml"):
+    """Build and write a MusicXML score with 4 ascending triads per string set (192 total)."""
     score = ET.Element("score-partwise", version="3.1")
     part_list = ET.SubElement(score, "part-list")
     score_part = ET.SubElement(part_list, "score-part", id="P1")
@@ -130,53 +136,56 @@ def export_musicxml(filename="circle_of_fourths_triads_ascending.musicxml"):
 
     for key_name, root_pc in CIRCLE_OF_FOURTHS:
         for set_idx, (set_label, s_list) in enumerate(STRING_SETS):
-            measure = ET.SubElement(part, "measure", number=str(measure_num))
+            # 1 whole-note triad per measure: 3 ascending inversions + 1 octave shape above fret 12
+            shapes = get_sorted_shapes_with_octave(s_list, root_pc)
 
-            if measure_num == 1:
-                attrs = ET.SubElement(measure, "attributes")
-                ET.SubElement(attrs, "divisions").text = "1"
-                time = ET.SubElement(attrs, "time")
-                ET.SubElement(time, "beats").text = "4"
-                ET.SubElement(time, "beat-type").text = "4"
-                clef = ET.SubElement(attrs, "clef")
-                ET.SubElement(clef, "sign").text = "TAB"
-                ET.SubElement(clef, "line").text = "5"
+            for shape_idx, (inv_label, frets) in enumerate(shapes):
+                measure = ET.SubElement(part, "measure", number=str(measure_num))
 
-                staff_details = ET.SubElement(attrs, "staff-details")
-                ET.SubElement(staff_details, "staff-lines").text = "6"
-                for line_num, (s_char, midi_val) in enumerate(tuning_order, 1):
-                    s_tuning = ET.SubElement(staff_details, "staff-tuning", line=str(line_num))
-                    step, alter, octave = midi_to_pitch_elements(midi_val)
-                    ET.SubElement(s_tuning, "tuning-step").text = step
-                    if alter != 0:
-                        ET.SubElement(s_tuning, "tuning-alter").text = str(alter)
-                    ET.SubElement(s_tuning, "tuning-octave").text = str(octave)
+                if measure_num == 1:
+                    attrs = ET.SubElement(measure, "attributes")
+                    ET.SubElement(attrs, "divisions").text = "1"
+                    time = ET.SubElement(attrs, "time")
+                    ET.SubElement(time, "beats").text = "4"
+                    ET.SubElement(time, "beat-type").text = "4"
+                    clef = ET.SubElement(attrs, "clef")
+                    ET.SubElement(clef, "sign").text = "TAB"
+                    ET.SubElement(clef, "line").text = "5"
 
-            if set_idx == 0:
-                add_direction_text(measure, key_name, rehearsal=True)
-            add_direction_text(measure, set_label, rehearsal=False)
+                    staff_details = ET.SubElement(attrs, "staff-details")
+                    ET.SubElement(staff_details, "staff-lines").text = "6"
+                    for line_num, (s_char, midi_val) in enumerate(tuning_order, 1):
+                        s_tuning = ET.SubElement(staff_details, "staff-tuning", line=str(line_num))
+                        step, alter, octave = midi_to_pitch_elements(midi_val)
+                        ET.SubElement(s_tuning, "tuning-step").text = step
+                        if alter != 0:
+                            ET.SubElement(s_tuning, "tuning-alter").text = str(alter)
+                        ET.SubElement(s_tuning, "tuning-octave").text = str(octave)
 
-            # Retrieve shapes sorted from lowest fret to highest
-            sorted_shapes = get_sorted_shapes(s_list, root_pc)
-
-            for inv_label, frets in sorted_shapes:
+                if set_idx == 0 and shape_idx == 0:
+                    add_direction_text(measure, key_name, rehearsal=True)
+                if shape_idx == 0:
+                    add_direction_text(measure, set_label, rehearsal=False)
                 add_direction_text(measure, inv_label, rehearsal=False)
+
                 for i, (s_name, fret) in enumerate(zip(s_list, frets)):
                     midi_pitch = STRINGS[s_name] + fret
-                    add_note(measure, midi_pitch, s_name, fret, is_chord=(i > 0))
+                    add_note(
+                        measure,
+                        midi_pitch,
+                        s_name,
+                        fret,
+                        duration=4,
+                        note_type="whole",
+                        is_chord=(i > 0),
+                    )
 
-            # Beat 4: Quarter rest
-            rest_note = ET.SubElement(measure, "note")
-            ET.SubElement(rest_note, "rest")
-            ET.SubElement(rest_note, "duration").text = "1"
-            ET.SubElement(rest_note, "type").text = "quarter"
-
-            measure_num += 1
+                measure_num += 1
 
     tree = ET.ElementTree(score)
     ET.indent(tree, space="  ")
     tree.write(filename, encoding="utf-8", xml_declaration=True)
-    print(f"Exported {measure_num - 1} measures (144 ascending triads) to {filename}")
+    print(f"Exported {measure_num - 1} measures (192 triads) to {filename}")
 
 
 if __name__ == "__main__":
